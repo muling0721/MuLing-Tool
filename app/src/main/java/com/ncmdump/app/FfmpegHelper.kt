@@ -11,7 +11,28 @@ object FfmpegHelper {
     private val losslessFormats = setOf("wav", "flac")
 
     /** 原生库是否可用；不可用时返回具体原因（哪个库加载失败、报了什么） */
-    private val nativeReady: String? by lazy { probeNative() }
+    private var probed = false
+    private var probeResult: String? = null
+
+    private fun nativeError(context: Context?): String? {
+        if (!probed) {
+            probed = true
+            preloadCppRuntime(context)
+            probeResult = probeNative()
+        }
+        return probeResult
+    }
+
+    /**
+     * ffmpeg 的库引用了 libc++_shared 的符号但没写进 DT_NEEDED，
+     * 用 System.loadLibrary 加载的库符号不共享，需要先 RTLD_GLOBAL 预加载。
+     */
+    private fun preloadCppRuntime(context: Context?) {
+        val dir = context?.applicationInfo?.nativeLibraryDir ?: return
+        val path = File(dir, "libc++_shared.so")
+        if (!path.exists()) return
+        runCatching { NcmCrypt.nativeGlobalLoad(path.absolutePath) }
+    }
 
     private fun probeNative(): String? {
         val first = runCatching { com.arthenica.ffmpegkit.FFmpegKitConfig.getFFmpegVersion() }
@@ -37,13 +58,13 @@ object FfmpegHelper {
     /** 探测结果写到文件，方便排查 */
     fun writeDiagnostics(context: Context) {
         runCatching {
-            File(context.filesDir, "ffmpeg_probe.txt").writeText(nativeReady ?: "ok")
+            File(context.filesDir, "ffmpeg_probe.txt").writeText(nativeError(context) ?: "ok")
         }
     }
 
     /** 加载不了就直接回报错误，别让异常把进程带走 */
-    private inline fun withNative(callback: (Boolean, String?) -> Unit, block: () -> Unit) {
-        val error = nativeReady
+    private inline fun withNative(context: Context?, callback: (Boolean, String?) -> Unit, block: () -> Unit) {
+        val error = nativeError(context)
         if (error != null) {
             callback(false, "FFmpeg 不可用：$error")
             return
@@ -80,7 +101,7 @@ object FfmpegHelper {
             append(" ").append(quotePath(outputFile.absolutePath))
         }
 
-        withNative(callback) {
+        withNative(context, callback) {
             FFmpegKit.executeAsync(cmd) { session ->
                 val ok = runCatching { session.returnCode.isValueSuccess }.getOrDefault(false)
                 if (ok) {

@@ -65,3 +65,7 @@ google-services.json
 
 # Android Profiling
 *.hprof
+
+# 设备诊断输出
+ffmpeg_probe.txt
+last_crash.txt

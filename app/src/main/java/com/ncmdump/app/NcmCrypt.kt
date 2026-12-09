@@ -11,6 +11,12 @@ class NcmCrypt {
         }
 
         /**
+         * 以 RTLD_GLOBAL 预加载 so，让后续加载的库能看到它的符号
+         */
+        @JvmStatic
+        external fun nativeGlobalLoad(path: String): Boolean
+
+        /**
          * 解密单个 ncm 文件
          * @param inputPath .ncm 文件绝对路径
          * @param outputDir 输出目录，空字符串则输出到同目录
