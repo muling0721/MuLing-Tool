@@ -28,6 +28,9 @@ android {
         externalNativeBuild {
             cmake {
                 cppFlags "-std=c++17 -fexceptions"
+                // 自己的 native 库静态链接 libc++，避免和 ffmpeg-kit 自带的
+                // libc++_shared.so 同名冲突（NDK 版本不同会导致加载失败）
+                arguments = ["-DANDROID_STL=c++_static"]
             }
         }
     }

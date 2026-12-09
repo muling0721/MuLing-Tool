@@ -10,6 +10,28 @@ object FfmpegHelper {
     val audioFormats = listOf("mp3", "wav", "aac", "flac", "ogg", "m4a", "opus", "wma")
     private val losslessFormats = setOf("wav", "flac")
 
+    /** 原生库是否可用：ffmpeg-kit 只有 arm 架构，其他 ABI 或加载失败时会抛错 */
+    private val nativeReady: String? by lazy {
+        runCatching { com.arthenica.ffmpegkit.FFmpegKitConfig.getFFmpegVersion() }.fold(
+            onSuccess = { null },
+            onFailure = { it.message ?: it.javaClass.simpleName }
+        )
+    }
+
+    /** 加载不了就直接回报错误，别让异常把进程带走 */
+    private inline fun withNative(callback: (Boolean, String?) -> Unit, block: () -> Unit) {
+        val error = nativeReady
+        if (error != null) {
+            callback(false, "FFmpeg 不可用：$error")
+            return
+        }
+        try {
+            block()
+        } catch (t: Throwable) {
+            callback(false, t.message ?: "FFmpeg 执行失败")
+        }
+    }
+
     private fun getOutputDir(context: Context): File = OutputDir.get(context)
 
     fun convertAudio(
@@ -35,11 +57,14 @@ object FfmpegHelper {
             append(" ").append(quotePath(outputFile.absolutePath))
         }
 
-        FFmpegKit.executeAsync(cmd) { session ->
-            if (session.returnCode.isValueSuccess) {
-                callback(true, outputFile.absolutePath)
-            } else {
-                callback(false, session.output ?: "未知错误")
+        withNative(callback) {
+            FFmpegKit.executeAsync(cmd) { session ->
+                val ok = runCatching { session.returnCode.isValueSuccess }.getOrDefault(false)
+                if (ok) {
+                    callback(true, outputFile.absolutePath)
+                } else {
+                    callback(false, session.output ?: "未知错误")
+                }
             }
         }
     }

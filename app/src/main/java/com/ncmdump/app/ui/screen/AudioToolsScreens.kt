@@ -26,6 +26,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -41,6 +42,7 @@ import com.ncmdump.app.ui.component.MuLingCard
 import com.ncmdump.app.ui.component.PrimaryButton
 import com.ncmdump.app.ui.component.SectionHeader
 import com.ncmdump.app.ui.component.SettingRow
+import kotlinx.coroutines.launch
 import java.io.File
 
 @Composable
@@ -90,6 +92,7 @@ fun ConvertScreen(topPadding: Dp, bottomPadding: Dp, onBack: () -> Unit) {
     var bitrateIndex by remember { mutableStateOf(1) }
     var busy by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("请选择要转换的音频文件") }
+    val scope = rememberCoroutineScope()
     var failed by remember { mutableStateOf(false) }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -188,12 +191,14 @@ fun ConvertScreen(topPadding: Dp, bottomPadding: Dp, onBack: () -> Unit) {
                         val format = formats[formatIndex]
                         val bitrate = bitrates[bitrateIndex]
                         FfmpegHelper.convertAudio(context, uri, format, bitrate) { ok, result ->
-                            busy = false
-                            failed = !ok
-                            status = if (ok) {
-                                "转换完成：${result?.let { File(it).name } ?: ""}"
-                            } else {
-                                "转换失败：${result?.take(120) ?: "未知错误"}"
+                            scope.launch {
+                                busy = false
+                                failed = !ok
+                                status = if (ok) {
+                                    "转换完成：${result?.let { File(it).name } ?: ""}"
+                                } else {
+                                    "转换失败：${result?.take(200) ?: "未知错误"}"
+                                }
                             }
                         }
                     }

@@ -99,11 +99,16 @@ object BiliParser {
             ?: getVideoInfo("https://www.bilibili.com/video/$bvid")
             ?: return null
 
-        val pageNo = info.pages.firstOrNull { it.cid == cid }?.page ?: 1
-        if (pageNo == 1 && info.cid == cid) {
-            playCache[key]?.let { if (it.videoUrl.isNotEmpty()) return it }
+        // 官方接口按 cid 取流，多P时能准确拿到对应分P
+        officialPlayUrl(bvid, cid)?.let { play ->
+            if (play.videoUrl.isNotEmpty()) {
+                playCache[key] = play
+                return play
+            }
         }
 
+        // 兜底：旧接口带 p 参数
+        val pageNo = info.pages.firstOrNull { it.cid == cid }?.page ?: 1
         val parsed = request(pageUrl(bvid, pageNo)) ?: return null
         playCache[key] = parsed.play
         playCache["${parsed.info.bvid}:${parsed.info.cid}"] = parsed.play
@@ -113,6 +118,29 @@ object BiliParser {
 
     fun getDirectPlayUrl(bvid: String, cid: Long, qn: Int = 64): PlayUrl? =
         getPlayUrl(bvid, cid, qn)
+
+    private const val PLAYURL_API = "https://api.bilibili.com/x/player/playurl"
+
+    /** 官方取流：bvid + cid，返回 mp4 直链 */
+    private fun officialPlayUrl(bvid: String, cid: Long): PlayUrl? {
+        if (bvid.isBlank() || cid <= 0L) return null
+        for (qn in intArrayOf(80, 64, 32)) {
+            val url = "$PLAYURL_API?bvid=$bvid&cid=$cid&qn=$qn&fnval=0&fourk=1"
+            val body = httpGet(url, referer = "https://www.bilibili.com/video/$bvid") ?: continue
+            val json = runCatching { JSONObject(body) }.getOrNull() ?: continue
+            if (json.optInt("code", -1) != 0) continue
+            val data = json.optJSONObject("data") ?: continue
+            val videoUrl = data.optJSONArray("durl")?.optJSONObject(0)?.optString("url", "").orEmpty()
+            if (videoUrl.isBlank()) continue
+            return PlayUrl(
+                videoUrl = videoUrl,
+                audioUrl = "",
+                quality = data.optInt("quality", qn),
+                qualityDesc = data.optString("qualityDesc", "").ifBlank { "${qn}P" }
+            )
+        }
+        return null
+    }
 
     private fun pageUrl(bvid: String, page: Int): String =
         if (page <= 1) {
@@ -219,13 +247,14 @@ object BiliParser {
         }
     }
 
-    private fun httpGet(urlStr: String): String? {
+    private fun httpGet(urlStr: String, referer: String? = null): String? {
         return try {
             val conn = URL(urlStr).openConnection() as HttpURLConnection
             conn.requestMethod = "GET"
             conn.connectTimeout = 15000
             conn.readTimeout = 20000
             conn.setRequestProperty("User-Agent", UA)
+            if (!referer.isNullOrBlank()) conn.setRequestProperty("Referer", referer)
             val code = conn.responseCode
             val stream = if (code in 200..299) conn.inputStream else conn.errorStream
             stream?.bufferedReader()?.use { it.readText() }
