@@ -51,8 +51,8 @@ object BiliParser {
         val qualityDesc: String
     )
 
-    private var cachedBvid: String? = null
-    private var cachedPlay: PlayUrl? = null
+    private var cachedInfo: VideoInfo? = null
+    private val playCache = HashMap<String, PlayUrl>()
 
     fun extractBvid(input: String): String? {
         val bv = BV_PATTERN.matcher(input)
@@ -80,81 +80,112 @@ object BiliParser {
             lastError = "无法识别BV/AV号"
             return null
         }
+        val parsed = request(url) ?: return null
+        cachedInfo = parsed.info
+        playCache["${parsed.info.bvid}:${parsed.info.cid}"] = parsed.play
+        return parsed.info
+    }
 
+    /**
+     * 取指定分P的播放地址。
+     * 接口按视频链接返回，多P需要带上 p 参数，否则始终是第一P。
+     */
+    fun getPlayUrl(bvid: String, cid: Long, qn: Int = 64): PlayUrl? {
+        lastError = ""
+        val key = "$bvid:$cid"
+        playCache[key]?.takeIf { it.videoUrl.isNotEmpty() }?.let { return it }
+
+        val info = cachedInfo?.takeIf { it.bvid == bvid }
+            ?: getVideoInfo("https://www.bilibili.com/video/$bvid")
+            ?: return null
+
+        val pageNo = info.pages.firstOrNull { it.cid == cid }?.page ?: 1
+        if (pageNo == 1 && info.cid == cid) {
+            playCache[key]?.let { if (it.videoUrl.isNotEmpty()) return it }
+        }
+
+        val parsed = request(pageUrl(bvid, pageNo)) ?: return null
+        playCache[key] = parsed.play
+        playCache["${parsed.info.bvid}:${parsed.info.cid}"] = parsed.play
+        cachedInfo = parsed.info
+        return parsed.play.takeIf { it.videoUrl.isNotEmpty() }
+    }
+
+    fun getDirectPlayUrl(bvid: String, cid: Long, qn: Int = 64): PlayUrl? =
+        getPlayUrl(bvid, cid, qn)
+
+    private fun pageUrl(bvid: String, page: Int): String =
+        if (page <= 1) {
+            "https://www.bilibili.com/video/$bvid"
+        } else {
+            "https://www.bilibili.com/video/$bvid?p=$page"
+        }
+
+    private data class Parsed(val info: VideoInfo, val play: PlayUrl)
+
+    private fun request(url: String): Parsed? {
         return try {
             val body = httpGet("$API?url=" + URLEncoder.encode(url, "UTF-8")) ?: run {
                 lastError = "网络请求失败"
                 return null
             }
-            val json = JSONObject(body)
-            val playInfo = json.optJSONObject("playInfo")
-            val data = playInfo?.optJSONObject("data")
-            if (data == null) {
-                lastError = json.optString(
-                    "error",
-                    playInfo?.optString("message").orEmpty().ifEmpty { "解析失败" }
-                )
-                return null
-            }
-
-            val bvid = data.optString("bvid", json.optString("bvid", ""))
-            val pages = ArrayList<PageInfo>()
-            data.optJSONArray("pages")?.let { arr ->
-                for (i in 0 until arr.length()) {
-                    val p = arr.optJSONObject(i) ?: continue
-                    pages.add(
-                        PageInfo(
-                            cid = p.optLong("cid", 0L),
-                            page = p.optInt("page", i + 1),
-                            part = p.optString("part", ""),
-                            duration = p.optInt("duration", 0)
-                        )
-                    )
-                }
-            }
-
-            val info = VideoInfo(
-                bvid = bvid,
-                aid = data.optLong("aid", 0L),
-                title = data.optString("title", ""),
-                desc = data.optString("desc", ""),
-                owner = data.optJSONObject("owner")?.optString("name", "").orEmpty(),
-                cover = normalizeUrl(data.optString("pic", "")),
-                duration = data.optInt("duration", 0),
-                cid = data.optLong("cid", 0L),
-                pages = pages
-            )
-
-            val basic = json.optJSONObject("basicInfo")?.optJSONObject("data")
-            val durl = basic?.optJSONArray("durl")
-            val videoUrl = if (durl != null && durl.length() > 0) {
-                durl.optJSONObject(0)?.optString("url", "").orEmpty()
-            } else {
-                ""
-            }
-            val quality = basic?.optInt("quality", 0) ?: 0
-            val qualityDesc = basic?.optJSONArray("accept_description")?.optString(0, "").orEmpty()
-
-            cachedBvid = bvid
-            cachedPlay = PlayUrl(videoUrl, "", quality, qualityDesc)
-
-            info
+            parse(body)
         } catch (e: Exception) {
             lastError = e.message ?: "解析失败"
             null
         }
     }
 
-    fun getPlayUrl(bvid: String, cid: Long, qn: Int = 64): PlayUrl? {
-        cachedPlay?.let { play ->
-            if (cachedBvid == bvid && play.videoUrl.isNotEmpty()) return play
+    private fun parse(body: String): Parsed? {
+        val json = JSONObject(body)
+        val playInfo = json.optJSONObject("playInfo")
+        val data = playInfo?.optJSONObject("data")
+        if (data == null) {
+            lastError = json.optString(
+                "error",
+                playInfo?.optString("message").orEmpty().ifEmpty { "解析失败" }
+            )
+            return null
         }
-        getVideoInfo("https://www.bilibili.com/video/$bvid") ?: return null
-        return cachedPlay?.takeIf { it.videoUrl.isNotEmpty() }
-    }
 
-    fun getDirectPlayUrl(bvid: String, cid: Long, qn: Int = 64): PlayUrl? =
-        getPlayUrl(bvid, cid, qn)
+        val bvid = data.optString("bvid", json.optString("bvid", ""))
+        val pages = ArrayList<PageInfo>()
+        data.optJSONArray("pages")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val p = arr.optJSONObject(i) ?: continue
+                pages.add(
+                    PageInfo(
+                        cid = p.optLong("cid", 0L),
+                        page = p.optInt("page", i + 1),
+                        part = p.optString("part", ""),
+                        duration = p.optInt("duration", 0)
+                    )
+                )
+            }
+        }
+
+        val info = VideoInfo(
+            bvid = bvid,
+            aid = data.optLong("aid", 0L),
+            title = data.optString("title", ""),
+            desc = data.optString("desc", ""),
+            owner = data.optJSONObject("owner")?.optString("name", "").orEmpty(),
+            cover = normalizeUrl(data.optString("pic", "")),
+            duration = data.optInt("duration", 0),
+            cid = data.optLong("cid", 0L),
+            pages = pages
+        )
+
+        // 多P时优先取当前请求页对应的流
+        val basic = json.optJSONObject("basicInfo")?.optJSONObject("data")
+        val videoUrl = basic?.optString("url").orEmpty().ifEmpty {
+            basic?.optJSONArray("durl")?.optJSONObject(0)?.optString("url", "").orEmpty()
+        }
+        val quality = basic?.optInt("quality", 0) ?: 0
+        val qualityDesc = basic?.optJSONArray("accept_description")?.optString(0, "").orEmpty()
+
+        return Parsed(info, PlayUrl(videoUrl, "", quality, qualityDesc))
+    }
 
     private fun urlFor(input: String): String? {
         B23_PATTERN.matcher(input).let { if (it.find()) return it.group() }

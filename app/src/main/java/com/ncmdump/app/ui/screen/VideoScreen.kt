@@ -1,5 +1,6 @@
 package com.ncmdump.app.ui.screen
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -35,6 +36,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -124,6 +126,8 @@ private fun BiliPane(onPlayBili: (String, Long, String) -> Unit) {
     var failed by remember { mutableStateOf(false) }
     var playUrl by remember { mutableStateOf<BiliParser.PlayUrl?>(null) }
     var fetchingUrl by remember { mutableStateOf(false) }
+    // 当前选中的分P（cid），下载/复制直链都按它来
+    var selectedCid by remember { mutableStateOf(0L) }
 
     fun parse() {
         if (input.isBlank() || loading) return
@@ -137,6 +141,7 @@ private fun BiliPane(onPlayBili: (String, Long, String) -> Unit) {
             loading = false
             if (result != null) {
                 info = result
+                selectedCid = result.cid
                 status = "解析成功"
             } else {
                 failed = true
@@ -216,11 +221,20 @@ private fun BiliPane(onPlayBili: (String, Long, String) -> Unit) {
                 MuLingCard {
                     Column(modifier = Modifier.padding(vertical = 6.dp)) {
                         data.pages.forEach { page ->
+                            val selected = page.cid == selectedCid
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .background(
+                                        if (selected) {
+                                            MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
+                                        } else {
+                                            Color.Transparent
+                                        }
+                                    )
                                     .clickable {
-                                        onPlayBili(data.bvid, page.cid, "${data.title} - ${page.part}")
+                                        selectedCid = page.cid
+                                        playUrl = null
                                     }
                                     .padding(horizontal = 16.dp, vertical = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically
@@ -244,11 +258,30 @@ private fun BiliPane(onPlayBili: (String, Long, String) -> Unit) {
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Icon(
+                                    imageVector = Icons.TwoTone.PlayArrow,
+                                    contentDescription = "播放",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier
+                                        .size(20.dp)
+                                        .clickable {
+                                            selectedCid = page.cid
+                                            onPlayBili(
+                                                data.bvid,
+                                                page.cid,
+                                                biliTitle(data.title, page)
+                                            )
+                                        }
+                                )
                             }
                         }
                     }
                 }
             }
+
+            val currentPage = data.pages.firstOrNull { it.cid == selectedCid }
+            val currentCid = currentPage?.cid ?: data.cid
 
             SectionHeader(title = "操作")
             GroupCard {
@@ -258,7 +291,9 @@ private fun BiliPane(onPlayBili: (String, Long, String) -> Unit) {
                             text = "播放",
                             icon = Icons.TwoTone.PlayArrow,
                             modifier = Modifier.weight(1f),
-                            onClick = { onPlayBili(data.bvid, data.cid, data.title) }
+                            onClick = {
+                                onPlayBili(data.bvid, currentCid, biliTitle(data.title, currentPage))
+                            }
                         )
                         SecondaryButton(
                             text = "下载",
@@ -268,14 +303,14 @@ private fun BiliPane(onPlayBili: (String, Long, String) -> Unit) {
                                 scope.launch {
                                     status = "正在获取下载地址…"
                                     val url = withContext(Dispatchers.IO) {
-                                        BiliParser.getDirectPlayUrl(data.bvid, data.cid, qn = 80)
+                                        BiliParser.getDirectPlayUrl(data.bvid, currentCid, qn = 80)
                                     }
                                     if (url == null || url.videoUrl.isEmpty()) {
                                         failed = true
                                         status = "下载失败：无法获取视频地址（可能仅支持 DASH）"
                                     } else {
                                         val name = safeFileName(
-                                            data.title.ifBlank { data.bvid },
+                                            biliTitle(data.title, currentPage).ifBlank { data.bvid },
                                             data.bvid
                                         ) + ".mp4"
                                         DownloadHelper.download(
@@ -303,7 +338,7 @@ private fun BiliPane(onPlayBili: (String, Long, String) -> Unit) {
                                     fetchingUrl = true
                                     status = "正在获取播放地址…"
                                     val url = withContext(Dispatchers.IO) {
-                                        BiliParser.getPlayUrl(data.bvid, data.cid)
+                                        BiliParser.getPlayUrl(data.bvid, currentCid)
                                     }
                                     fetchingUrl = false
                                     if (url == null) {
@@ -528,5 +563,16 @@ private fun ShortVideoPane(onPlayShort: (String, String, String) -> Unit) {
                 )
             }
         }
+    }
+}
+
+/** 分P标题：多P时带上 P 序号和分P名，下载文件名也用它 */
+private fun biliTitle(title: String, page: BiliParser.PageInfo?): String {
+    if (page == null) return title
+    val part = page.part.trim()
+    return if (part.isEmpty() || part == title) {
+        "$title-P${page.page}"
+    } else {
+        "$title-P${page.page}-$part"
     }
 }
