@@ -197,7 +197,8 @@ fun ConvertScreen(topPadding: Dp, bottomPadding: Dp, onBack: () -> Unit) {
                                 status = if (ok) {
                                     "转换完成：${result?.let { File(it).name } ?: ""}"
                                 } else {
-                                    "转换失败：${result?.take(200) ?: "未知错误"}"
+                                    FfmpegHelper.writeDiagnostics(context)
+                                    "转换失败：${result?.take(400) ?: "未知错误"}"
                                 }
                             }
                         }

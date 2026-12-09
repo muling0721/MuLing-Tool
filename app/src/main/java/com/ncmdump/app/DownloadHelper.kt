@@ -47,8 +47,10 @@ object DownloadHelper {
         url: String,
         file: File,
         referer: String? = null,
-        title: String = file.name
+        title: String = file.name,
+        userAgent: String? = null
     ) {
+        val ua = userAgent ?: UA
         val app = context.applicationContext
         val manager = app.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         ensureChannel(manager)
@@ -70,8 +72,14 @@ object DownloadHelper {
                     conn.instanceFollowRedirects = false
                     conn.connectTimeout = 15000
                     conn.readTimeout = 30000
-                    conn.setRequestProperty("User-Agent", UA)
-                    if (!referer.isNullOrBlank()) conn.setRequestProperty("Referer", referer)
+                    conn.setRequestProperty("User-Agent", ua)
+                    if (!referer.isNullOrBlank()) {
+                        conn.setRequestProperty("Referer", referer)
+                        // B 站 CDN 校验 Referer 来源，带上 Origin 更稳
+                        if (referer.contains("bilibili.com")) {
+                            conn.setRequestProperty("Origin", "https://www.bilibili.com")
+                        }
+                    }
 
                     val code = conn.responseCode
                     if (code in 300..399) {

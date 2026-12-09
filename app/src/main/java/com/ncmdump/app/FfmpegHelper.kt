@@ -10,12 +10,35 @@ object FfmpegHelper {
     val audioFormats = listOf("mp3", "wav", "aac", "flac", "ogg", "m4a", "opus", "wma")
     private val losslessFormats = setOf("wav", "flac")
 
-    /** 原生库是否可用：ffmpeg-kit 只有 arm 架构，其他 ABI 或加载失败时会抛错 */
-    private val nativeReady: String? by lazy {
-        runCatching { com.arthenica.ffmpegkit.FFmpegKitConfig.getFFmpegVersion() }.fold(
-            onSuccess = { null },
-            onFailure = { it.message ?: it.javaClass.simpleName }
+    /** 原生库是否可用；不可用时返回具体原因（哪个库加载失败、报了什么） */
+    private val nativeReady: String? by lazy { probeNative() }
+
+    private fun probeNative(): String? {
+        val first = runCatching { com.arthenica.ffmpegkit.FFmpegKitConfig.getFFmpegVersion() }
+            .exceptionOrNull() ?: return null
+
+        // 逐个加载，定位真正失败的那个库
+        val libs = listOf(
+            "ffmpegkit_abidetect", "c++_shared", "avutil", "swresample",
+            "avcodec", "avformat", "avfilter", "avdevice", "swscale", "ffmpegkit"
         )
+        val detail = StringBuilder()
+        for (lib in libs) {
+            runCatching { System.loadLibrary(lib) }.onFailure { e ->
+                detail.append(lib).append(": ").append(e.message ?: e.javaClass.simpleName).append("\n")
+            }
+        }
+        return buildString {
+            append(first.message ?: first.javaClass.simpleName)
+            if (detail.isNotEmpty()) append("\n").append(detail.toString().trimEnd())
+        }
+    }
+
+    /** 探测结果写到文件，方便排查 */
+    fun writeDiagnostics(context: Context) {
+        runCatching {
+            File(context.filesDir, "ffmpeg_probe.txt").writeText(nativeReady ?: "ok")
+        }
     }
 
     /** 加载不了就直接回报错误，别让异常把进程带走 */

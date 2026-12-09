@@ -318,7 +318,8 @@ private fun BiliPane(onPlayBili: (String, Long, String) -> Unit) {
                                             url.videoUrl,
                                             OutputDir.file(context, name),
                                             "https://www.bilibili.com/",
-                                            data.title
+                                            data.title,
+                                            BiliParser.DOWNLOAD_UA
                                         )
                                         status = "已开始下载：$name"
                                     }

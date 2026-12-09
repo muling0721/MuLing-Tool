@@ -12,6 +12,10 @@ import java.util.regex.Pattern
  */
 object BiliParser {
 
+    /** 下载直链要带桌面 UA，移动端 UA 会被 CDN 拒绝（403） */
+    const val DOWNLOAD_UA =
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36"
+
     private const val UA =
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36"
     private const val API = "https://api.yutangxiaowu.cn/api/combinedVideo"
