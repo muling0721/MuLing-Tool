@@ -43,6 +43,25 @@ class NavItem(
     val icon: ImageVector
 )
 
+/** 音质小标签，挂在迷你播放器的歌名后面 */
+@Composable
+private fun QualityBadge(text: String) {
+    val scheme = MaterialTheme.colorScheme
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(50))
+            .background(scheme.primary.copy(alpha = 0.16f))
+            .padding(horizontal = 6.dp, vertical = 1.dp)
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelSmall,
+            color = scheme.primary,
+            maxLines = 1
+        )
+    }
+}
+
 data class NowPlayingInfo(
     val id: String,
     val title: String,
@@ -55,6 +74,7 @@ data class NowPlayingInfo(
 @Composable
 fun MiniPlayerBar(
     info: NowPlayingInfo?,
+    quality: String = "",
     onTogglePlay: () -> Unit,
     onDownload: () -> Unit,
     onClose: () -> Unit,
@@ -84,13 +104,20 @@ fun MiniPlayerBar(
             )
             Spacer(modifier = Modifier.width(10.dp))
             Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = data.title,
-                    style = MaterialTheme.typography.titleSmall,
-                    color = scheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = data.title,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = scheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    if (quality.isNotBlank()) {
+                        Spacer(modifier = Modifier.width(6.dp))
+                        QualityBadge(text = quality)
+                    }
+                }
                 Text(
                     text = data.artist.ifBlank { "MuLing Tool" },
                     style = MaterialTheme.typography.bodySmall,

@@ -271,26 +271,28 @@ fun MusicScreen(
                 onCopyUrl = {
                     sheetSong = null
                     scope.launch {
-                        val direct = withContext(Dispatchers.IO) { NeteaseApi.resolveDirectUrl(song.id) }
-                        if (direct.isNullOrBlank()) {
+                        val stream = withContext(Dispatchers.IO) { NeteaseApi.resolveStream(song.id) }
+                        if (stream == null) {
                             toast(context, "解析失败：${NeteaseApi.lastError}")
                         } else {
-                            copyText(context, "音乐直链", direct)
+                            if (stream.downgraded) toast(context, stream.notice)
+                            copyText(context, "音乐直链", stream.url)
                         }
                     }
                 },
                 onDownload = {
                     sheetSong = null
                     scope.launch {
-                        val direct = withContext(Dispatchers.IO) { NeteaseApi.resolveDirectUrl(song.id) }
-                        if (direct.isNullOrBlank()) {
+                        val stream = withContext(Dispatchers.IO) { NeteaseApi.resolveStream(song.id) }
+                        if (stream == null) {
                             toast(context, "解析失败：${NeteaseApi.lastError}")
                             return@launch
                         }
-                        val name = NeteaseApi.fileNameFor(song, ".mp3")
+                        if (stream.downgraded) toast(context, stream.notice)
+                        val name = NeteaseApi.fileNameFor(song, stream.ext)
                         com.ncmdump.app.DownloadHelper.download(
                             context,
-                            direct,
+                            stream.url,
                             com.ncmdump.app.OutputDir.file(context, name),
                             "https://music.163.com/",
                             song.name

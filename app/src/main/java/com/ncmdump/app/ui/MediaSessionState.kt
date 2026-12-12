@@ -19,6 +19,7 @@ import com.ncmdump.app.NeteaseApi
 import com.ncmdump.app.OutputDir
 import com.ncmdump.app.PlaybackService
 import com.ncmdump.app.ui.component.NowPlayingInfo
+import com.ncmdump.app.ui.util.toast
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -38,7 +39,16 @@ class MediaSessionState {
     var ready by mutableStateOf(false)
         private set
 
+    /** 当前实际播放音质（标准 / 无损 / Hi-Res …），迷你播放器上显示 */
+    var quality by mutableStateOf("")
+        private set
+
+    /** 降级提示，页面顶部胶囊显示几秒后清掉 */
+    var notice by mutableStateOf<String?>(null)
+        private set
+
     private var controller: MediaController? = null
+    private var appContext: android.content.Context? = null
     private var future: ListenableFuture<MediaController>? = null
     private var closed = false
 
@@ -53,6 +63,7 @@ class MediaSessionState {
     }
 
     fun attach(context: Context) {
+        appContext = context.applicationContext
         if (future != null) return
         val token = SessionToken(context, ComponentName(context, PlaybackService::class.java))
         val f = MediaController.Builder(context, token).buildAsync()
@@ -67,6 +78,7 @@ class MediaSessionState {
     }
 
     fun detach() {
+        appContext = null
         controller?.removeListener(listener)
         controller = null
         ready = false
@@ -83,6 +95,7 @@ class MediaSessionState {
         val item = c.currentMediaItem
         if (item == null || closed) {
             info = null
+            quality = ""
             return
         }
         val md = item.mediaMetadata
@@ -93,6 +106,10 @@ class MediaSessionState {
             cover = md.artworkUri?.toString().orEmpty(),
             isPlaying = c.isPlaying
         )
+    }
+
+    fun clearNotice() {
+        notice = null
     }
 
     fun toggle() {
@@ -107,6 +124,7 @@ class MediaSessionState {
             clearMediaItems()
         }
         closed = true
+        quality = ""
         refresh()
     }
 
@@ -119,11 +137,18 @@ class MediaSessionState {
         closed = false
         status = "正在解析：${song.name}"
         scope.launch {
-            val url = withContext(Dispatchers.IO) { NeteaseApi.resolveDirectUrl(song.id) }
-            if (url.isNullOrBlank()) {
+            val stream = withContext(Dispatchers.IO) { NeteaseApi.resolveStream(song.id) }
+            if (stream == null) {
                 status = "解析失败：${NeteaseApi.lastError.ifBlank { "该歌曲暂不可播放" }}"
                 return@launch
             }
+            // 记录实际音质，降级时额外提示
+            quality = NeteaseApi.levelLabel(stream.actualLevel.ifBlank { NeteaseApi.level })
+            if (stream.downgraded) {
+                status = stream.notice
+                notice = stream.notice
+            }
+            val url = stream.url
             val metadata = MediaMetadata.Builder()
                 .setTitle(song.name)
                 .setArtist(song.artist)
@@ -154,15 +179,16 @@ class MediaSessionState {
         )
         scope.launch {
             status = "正在解析下载地址…"
-            val direct = withContext(Dispatchers.IO) { NeteaseApi.resolveDirectUrl(song.id) }
-            if (direct.isNullOrBlank()) {
+            val stream = withContext(Dispatchers.IO) { NeteaseApi.resolveStream(song.id) }
+            if (stream == null) {
                 status = "下载失败：${NeteaseApi.lastError.ifBlank { "无法解析地址" }}"
                 return@launch
             }
-            val name = NeteaseApi.fileNameFor(song, ".mp3")
+            if (stream.downgraded) notice = stream.notice
+            val name = NeteaseApi.fileNameFor(song, stream.ext)
             DownloadHelper.download(
                 context,
-                direct,
+                stream.url,
                 OutputDir.file(context, name),
                 "https://music.163.com/",
                 song.name

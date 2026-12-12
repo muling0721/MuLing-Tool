@@ -235,6 +235,14 @@ private fun AppContent(appState: AppState, media: MediaSessionState) {
         }
     }
 
+    // 音质降级的提示挂在外壳层，切到别的标签页也看得到
+    LaunchedEffect(media.notice) {
+        if (media.notice != null) {
+            kotlinx.coroutines.delay(3000)
+            media.clearNotice()
+        }
+    }
+
     val notifPermission = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { }
@@ -457,11 +465,11 @@ private fun AppContent(appState: AppState, media: MediaSessionState) {
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 AnimatedVisibility(
-                    visible = downloadNote != null,
+                    visible = downloadNote != null || media.notice != null,
                     enter = fadeIn(),
                     exit = fadeOut()
                 ) {
-                    NotePill(text = downloadNote.orEmpty())
+                    NotePill(text = media.notice ?: downloadNote.orEmpty())
                 }
 
                 if (downloads.isNotEmpty()) {
@@ -479,6 +487,7 @@ private fun AppContent(appState: AppState, media: MediaSessionState) {
 
                 MiniPlayerBar(
                     info = nowPlaying,
+                    quality = media.quality,
                     onTogglePlay = { media.toggle() },
                     onDownload = { media.downloadCurrent(context, scope) },
                     onClose = { media.close() }
